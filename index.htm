@@ -1,0 +1,792 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Web App 繪圖工具 (ProCreate 網頁版) - 旗艦進階版</title>
+    <style>
+        :root {
+            --bg-color: #1e1e1e; --panel-bg: #2d2d2d; --text-color: #ececec;
+            --accent-color: #007acc; --border-color: #3e3e3e;
+            --success-color: #28a745; --danger-color: #dc3545; --lock-color: #e67e22;
+        }
+        body { margin: 0; padding: 0; background-color: var(--bg-color); color: var(--text-color); font-family: 'Segoe UI', Tahoma, sans-serif; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+        
+        #toolbar { background-color: var(--panel-bg); padding: 8px 10px; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--border-color); z-index: 100; flex-wrap: wrap; }
+        .tool-group { display: flex; align-items: center; gap: 6px; border-right: 1px solid var(--border-color); padding-right: 10px; }
+        button, select, input[type="color"], input[type="range"], input[type="number"] { background-color: #3c3c3c; color: white; border: 1px solid #555; padding: 5px 8px; border-radius: 4px; cursor: pointer; font-size: 12px; transition: 0.2s; }
+        button:hover { background-color: #505050; }
+        button.active { background-color: var(--accent-color); border-color: var(--accent-color); }
+        button:disabled { opacity: 0.5; cursor: not-allowed; }
+        
+        .lasso-action-btn { background-color: #444; border-color: #666; }
+        .lasso-action-btn:hover { background-color: #606060; }
+
+        #student-info { display: flex; gap: 5px; margin-left: auto; border-right: none; }
+        #student-info select { border: 1px solid var(--accent-color); background-color: #252526; }
+
+        #main-workspace { display: flex; flex: 1; overflow: hidden; }
+        
+        /* 無限視圖容器 */
+        #canvas-container { flex: 1; background-color: #111; overflow: hidden; position: relative; display: flex; }
+        /* 畫布包裝層 (負責平移與縮放) */
+        #canvas-wrapper { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(1); transform-origin: center; box-shadow: 0 0 15px rgba(0,0,0,0.8); transition: transform 0.1s ease-out; }
+        /* 取消過渡動畫以確保平移時不卡頓 */
+        #canvas-wrapper.no-anim { transition: none; }
+        
+        .layer { position: absolute; top: 0; left: 0; background-color: transparent; pointer-events: none; }
+        #event-overlay { position: absolute; top: 0; left: 0; background-color: transparent; z-index: 1000; touch-action: none; }
+        #layer-0 { background-color: #ffffff; }
+        #symmetry-guide { display: none; position: absolute; left: 50%; top: 0; bottom: 0; width: 0px; border-left: 2px dashed rgba(255,255,255,0.6); box-shadow: 0 0 5px rgba(0,0,0,0.8); pointer-events: none; z-index: 999; }
+
+        #right-panel { width: 330px; background-color: var(--panel-bg); border-left: 1px solid var(--border-color); display: flex; flex-direction: column; }
+        .panel-section { display: flex; flex-direction: column; border-bottom: 1px solid var(--border-color); }
+        .panel-header { padding: 8px 10px; font-weight: bold; background-color: #252526; border-bottom: 1px solid var(--border-color); font-size: 13px; }
+        
+        #filter-panel { padding: 10px; display: flex; flex-direction: column; gap: 8px; background-color: #2a2a2a; }
+        .filter-row { display: flex; justify-content: space-between; align-items: center; font-size: 12px; }
+        .filter-row input { width: 120px; }
+
+        #palette-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; padding: 10px; }
+        .palette-color { aspect-ratio: 1; border-radius: 4px; border: 1px solid #555; cursor: pointer; }
+        
+        #layers-list { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column-reverse; gap: 8px; }
+        /* 多選狀態樣式 */
+        .layer-item { background-color: #3c3c3c; padding: 8px; border-radius: 6px; cursor: grab; display: flex; flex-direction: column; gap: 6px; border: 2px solid transparent; transition: border-color 0.1s; }
+        .layer-item:active { cursor: grabbing; }
+        .layer-item.active { background-color: #334e68; }
+        .layer-item.multi-selected { border-color: #007acc; } /* 多選藍框 */
+        .layer-item.dragging { opacity: 0.5; }
+        .layer-item.drag-over { border-top: 3px solid var(--success-color); }
+        
+        .layer-main-info { display: flex; justify-content: space-between; align-items: center; gap: 5px; }
+        .layer-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: bold; }
+        .layer-controls { display: flex; align-items: center; gap: 3px; }
+        .layer-btn { background: none; border: none; color: #ccc; padding: 2px; font-size: 13px; }
+        .layer-btn:hover:not(:disabled) { color: white; background: #555; border-radius: 3px; }
+        .layer-prop-box { display: flex; align-items: center; gap: 5px; font-size: 11px; }
+        .layer-prop-box input { width: 60px; padding: 0; }
+        .blend-select { background: #222; border: 1px solid #444; color: white; font-size: 11px; padding: 2px; border-radius: 3px; width: 75px; }
+    </style>
+</head>
+<body>
+
+    <div id="toolbar">
+        <div class="tool-group">
+            <button id="btn-undo" title="Ctrl+Z">↩️</button>
+            <button id="btn-redo" title="Ctrl+Y">↪️</button>
+            <button id="btn-reset" style="background-color: var(--danger-color); border-color: var(--danger-color);" title="清空畫布">🗑️ 重置</button>
+        </div>
+
+        <div class="tool-group">
+            <select id="canvas-size">
+                <option value="800x600">800x600</option>
+                <option value="1123x794">A4 橫</option>
+                <option value="1587x1123">A3 橫</option>
+                <option value="custom">自訂...</option>
+            </select>
+            <div id="custom-size-inputs" style="display: none; align-items: center; gap: 2px;">
+                <input type="number" id="custom-w" value="800" style="width: 45px; padding: 2px;">x<input type="number" id="custom-h" value="600" style="width: 45px; padding: 2px;">
+                <button id="btn-apply-size" style="padding: 2px 4px; background-color: var(--accent-color);">✔️</button>
+            </div>
+        </div>
+
+        <div class="tool-group">
+            <button id="btn-zoom-in" title="放大">🔍+</button>
+            <button id="btn-zoom-out" title="縮小">🔍-</button>
+            <button id="btn-zoom-reset" title="復位">🔄</button>
+            <button id="btn-pan" title="拖曳畫布視角">🖐️</button>
+        </div>
+
+        <div class="tool-group">
+            <button id="btn-brush" class="active">筆</button>
+            <button id="btn-eraser">擦</button>
+            <button id="btn-eyedropper" title="快捷鍵: 按住 Alt 鍵">吸管</button>
+            <button id="btn-lasso" title="支援多圖層選取">套索</button>
+            <button id="btn-symmetry" title="左右對稱繪畫">🪞對稱</button>
+        </div>
+
+        <div class="tool-group">
+            <select id="brush-type">
+                <option value="standard">✏️ 標準</option><option value="airbrush">💨 噴漆</option>
+                <option value="watercolor">💧 水彩</option><option value="charcoal">🖍️ 炭筆</option>
+            </select>
+            <input type="color" id="color-picker" value="#000000">
+            <label style="font-size:11px;">大小:</label><input type="range" id="brush-size" min="1" max="100" value="8" style="width:50px;">
+            <label style="font-size:11px;">防抖:</label><input type="range" id="smooth-factor" min="0" max="100" value="50" style="width:40px;">
+        </div>
+
+        <div class="tool-group" id="lasso-actions-panel" style="display: none; background: #222; padding: 4px; border-radius: 4px;">
+            <span style="font-size: 11px; color: #ffc107; margin-right: 5px;">浮動選區中</span>
+            <button id="btn-lasso-stamp" class="lasso-action-btn" style="background-color: var(--success-color); border-color: var(--success-color);">✅ 固定</button>
+            <button id="btn-lasso-invert" class="lasso-action-btn">🔄 反向</button>
+            <button id="btn-lasso-copy" class="lasso-action-btn">複製</button>
+            <button id="btn-lasso-cut" class="lasso-action-btn">剪切</button>
+            <button id="btn-lasso-paste" class="lasso-action-btn">貼上</button>
+            <button id="btn-lasso-cancel" class="lasso-action-btn" style="color: var(--danger-color);">❌</button>
+        </div>
+
+        <div class="tool-group" style="margin-left: auto; border-right: none;">
+            <button id="btn-download-img">🖼️ 存圖</button>
+            <button id="btn-download-proj">⬇️ 存檔</button>
+            <button id="btn-trigger-import">⬆️ 讀檔</button>
+            <input type="file" id="file-import" accept=".json" style="display: none;">
+            <button id="btn-upload-proj" style="background-color: var(--success-color); border-color: var(--success-color);">☁️ 上載</button>
+        </div>
+    </div>
+
+    <div id="main-workspace">
+        <div id="canvas-container">
+            <div id="canvas-wrapper">
+                <div id="symmetry-guide"></div>
+                <canvas id="event-overlay"></canvas>
+            </div>
+        </div>
+        
+        <div id="right-panel">
+            <div class="panel-section">
+                <div class="panel-header">✨ 圖層濾鏡</div>
+                <div id="filter-panel">
+                    <div class="filter-row"><span>高斯模糊</span><input type="range" id="filter-blur" min="0" max="20" value="0"></div>
+                    <div class="filter-row"><span>亮度</span><input type="range" id="filter-brightness" min="50" max="150" value="100"></div>
+                    <div class="filter-row"><span>對比度</span><input type="range" id="filter-contrast" min="50" max="150" value="100"></div>
+                    <div class="filter-row"><span>灰階化</span><input type="range" id="filter-grayscale" min="0" max="100" value="0"></div>
+                    <button id="btn-apply-filter" style="width: 100%; margin-top: 5px;">套用濾鏡</button>
+                </div>
+            </div>
+            <div class="panel-section"><div class="panel-header">自選填色盤 (Alt+點擊儲存)</div><div id="palette-grid"></div></div>
+            <div class="panel-section" style="flex: 1; overflow: hidden; display: flex; flex-direction: column;">
+                <div class="panel-header">圖層管理 (Ctrl/Shift 可多選)</div>
+                <div id="layers-list"></div>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-app.js";
+        import { getStorage, ref, uploadBytes } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-storage.js";
+
+        const firebaseConfig = { apiKey: "AIzaSyCHhCL8P5ICByjhZ60sBjlblbotgfYYL6s", authDomain: "p6-equations.firebaseapp.com", projectId: "p6-equations", storageBucket: "p6-equations.firebasestorage.app", messagingSenderId: "590830924261", appId: "1:590830924261:web:a12b0c32ea779ae873bf0c" };
+        const app = initializeApp(firebaseConfig); const storage = getStorage(app);
+
+        const MAX_LAYERS = 10; 
+        let CANVAS_WIDTH = 800; let CANVAS_HEIGHT = 600;
+
+        let canvases = []; let contexts = []; let layerMetaData = []; 
+        
+        // 多圖層選取系統
+        let currentLayerIndex = 0; // 繪圖與濾鏡作用的主圖層
+        let selectedLayers = new Set([0]); // 套索移動、複製作用的圖層集合
+        
+        let historyStack = []; let historyIndex = -1; const MAX_HISTORY = 15;
+        let isDrawing = false; let hasModified = false; 
+        
+        let currentTool = 'brush'; let brushType = 'standard'; let brushColor = '#000000'; let brushSize = 8;
+        let currentPressure = 0.5; let airbrushInterval = null;
+
+        // 視圖縮放與平移系統
+        let viewScale = 1.0; let viewOffsetX = 0; let viewOffsetY = 0;
+        let isPanningView = false; let startPanMouseX = 0; let startPanMouseY = 0;
+
+        let isAltDown = false; let isSymmetry = false;
+        let smoothX = 0; let smoothY = 0; let strokeStartPos = {x:0, y:0};
+        let preStrokeData = null; let quickShapeTimer = null; let isQuickShaped = false;
+
+        // 多圖層套索系統
+        let lassoPoints = []; let isLassoSelecting = false; let isLassoCompleted = false; let isInverted = false;
+        let isDraggingSelection = false; let floatingOffset = {x: 0, y: 0}; 
+        let floatingLayers = []; // [{idx: number, canvas: HTMLCanvas}]
+        let dragStartX = 0; let dragStartY = 0; let selectionClipboard = null; let clipboardBounds = null;
+        let dashOffset = 0; let animationFrameId = null;
+
+        let savedColors = ['#000000', '#ffffff', '#ff0000', '#00ff00', '#0000ff', '#ffff00', '#ff00ff', '#00ffff', '#888888', '#e67e22', '#2ecc71', '#9b59b6'];
+
+        const wrapper = document.getElementById('canvas-wrapper');
+        const overlay = document.getElementById('event-overlay');
+        const overlayCtx = overlay.getContext('2d');
+        const layersList = document.getElementById('layers-list');
+
+        // --- 視圖變形渲染 (Zoom / Pan) ---
+        function applyViewTransform(noAnim = false) {
+            if(noAnim) wrapper.classList.add('no-anim'); else wrapper.classList.remove('no-anim');
+            wrapper.style.transform = `translate(calc(-50% + ${viewOffsetX}px), calc(-50% + ${viewOffsetY}px)) scale(${viewScale})`;
+        }
+        document.getElementById('btn-zoom-in').onclick = () => { viewScale *= 1.2; applyViewTransform(); };
+        document.getElementById('btn-zoom-out').onclick = () => { viewScale /= 1.2; applyViewTransform(); };
+        document.getElementById('btn-zoom-reset').onclick = () => { viewScale = 1.0; viewOffsetX = 0; viewOffsetY = 0; applyViewTransform(); };
+
+        // 重新封裝滑鼠座標獲取 (支援縮放矩陣校正)
+        function getMousePos(evt) { 
+            const rect = wrapper.getBoundingClientRect(); 
+            return { x: (evt.clientX - rect.left) / viewScale, y: (evt.clientY - rect.top) / viewScale }; 
+        }
+
+        // --- 游標與工具控制 ---
+        function updateCursor(forceType) {
+            if (forceType) { overlay.style.cursor = forceType; return; }
+            if (currentTool === 'pan') { overlay.style.cursor = 'grab'; return; }
+            if (currentTool === 'lasso' || currentTool === 'eyedropper' || isAltDown) { overlay.style.cursor = 'crosshair'; return; }
+            const size = Math.max(brushSize, 2);
+            const color = currentTool === 'eraser' ? '#ffffff' : brushColor;
+            const stroke = currentTool === 'eraser' ? '#000000' : '#ffffff';
+            const svgSize = size + 4; const center = svgSize / 2;
+            const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${svgSize}" height="${svgSize}" viewBox="0 0 ${svgSize} ${svgSize}"><circle cx="${center}" cy="${center}" r="${size/2}" fill="${color}" stroke="${stroke}" stroke-width="1.5" opacity="0.8"/></svg>`;
+            overlay.style.cursor = `url('data:image/svg+xml;base64,${btoa(svg)}') ${center} ${center}, crosshair`;
+        }
+
+        function pickColor(x, y) {
+            const tC = document.createElement('canvas'); tC.width = 1; tC.height = 1; const tCtx = tC.getContext('2d');
+            canvases.forEach((c, idx) => {
+                if (layerMetaData[idx].visible) { 
+                    tCtx.globalAlpha = layerMetaData[idx].opacity; 
+                    tCtx.globalCompositeOperation = layerMetaData[idx].blendMode === 'normal' ? 'source-over' : layerMetaData[idx].blendMode;
+                    tCtx.drawImage(c, -x, -y); 
+                }
+            });
+            const px = tCtx.getImageData(0,0,1,1).data;
+            if (px[3] > 0) {
+                const hex = "#" + [px[0], px[1], px[2]].map(v => v.toString(16).padStart(2, '0')).join('');
+                brushColor = hex; document.getElementById('color-picker').value = hex; updateCursor();
+            }
+        }
+
+        window.addEventListener('keydown', e => { if (e.key === 'Alt') { e.preventDefault(); isAltDown = true; updateCursor(); } });
+        window.addEventListener('keyup', e => { if (e.key === 'Alt') { isAltDown = false; updateCursor(); } });
+
+        document.getElementById('btn-symmetry').addEventListener('click', (e) => {
+            isSymmetry = !isSymmetry; e.target.classList.toggle('active', isSymmetry);
+            document.getElementById('symmetry-guide').style.display = isSymmetry ? 'block' : 'none';
+        });
+
+        // --- 歷史紀錄系統 ---
+        function saveState() {
+            if (historyIndex < historyStack.length - 1) historyStack = historyStack.slice(0, historyIndex + 1);
+            historyStack.push(canvases.map(c => c.getContext('2d').getImageData(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT)));
+            if (historyStack.length > MAX_HISTORY) historyStack.shift(); else historyIndex++;
+            updateUndoRedoUI();
+        }
+        function undo() { if (historyIndex > 0) restoreState(historyStack[--historyIndex]); }
+        function redo() { if (historyIndex < historyStack.length - 1) restoreState(historyStack[++historyIndex]); }
+        function restoreState(state) { state.forEach((imgData, i) => contexts[i].putImageData(imgData, 0, 0)); updateUndoRedoUI(); }
+        function updateUndoRedoUI() { document.getElementById('btn-undo').disabled = historyIndex <= 0; document.getElementById('btn-redo').disabled = historyIndex >= historyStack.length - 1; }
+        
+        document.getElementById('btn-undo').addEventListener('click', undo); document.getElementById('btn-redo').addEventListener('click', redo);
+        window.addEventListener('keydown', (e) => { 
+            if (e.ctrlKey || e.metaKey) { 
+                if (e.key === 'z' && !e.shiftKey) { e.preventDefault(); undo(); } 
+                if (e.key === 'y' || (e.key === 'z' && e.shiftKey)) { e.preventDefault(); redo(); } 
+            } 
+        });
+
+        document.getElementById('btn-reset').addEventListener('click', () => { if(confirm("🗑️ 確定要重置畫布嗎？")) { initLayers(); } });
+
+        const sizeSelect = document.getElementById('canvas-size'); const customInputs = document.getElementById('custom-size-inputs');
+        sizeSelect.addEventListener('change', (e) => { if (e.target.value === 'custom') customInputs.style.display = 'flex'; else { customInputs.style.display = 'none'; applyCanvasSize(e.target.value); } });
+        document.getElementById('btn-apply-size').addEventListener('click', () => { const w = parseInt(document.getElementById('custom-w').value); const h = parseInt(document.getElementById('custom-h').value); if (w > 0 && h > 0) applyCanvasSize(`${w}x${h}`); else alert("數值無效！"); });
+        function applyCanvasSize(sizeStr) {
+            if(historyIndex > 0 && !confirm("⚠️ 更改尺寸會清空內容，確定繼續？")) { sizeSelect.value = `${CANVAS_WIDTH}x${CANVAS_HEIGHT}`; customInputs.style.display = 'none'; return; }
+            if(floatingLayers.length > 0) stampFloatingSelection(); clearLasso();
+            const [w, h] = sizeStr.split('x').map(Number); CANVAS_WIDTH = w; CANVAS_HEIGHT = h; initLayers();
+        }
+
+        function initPalette() {
+            const grid = document.getElementById('palette-grid'); grid.innerHTML = '';
+            savedColors.forEach((color, index) => {
+                const item = document.createElement('div'); item.className = 'palette-color'; item.style.backgroundColor = color;
+                item.addEventListener('click', (e) => {
+                    if (e.altKey) { savedColors[index] = brushColor; item.style.backgroundColor = brushColor; } 
+                    else { brushColor = color; document.getElementById('color-picker').value = color; updateCursor(); }
+                }); grid.appendChild(item);
+            });
+        }
+
+        // --- 多圖層初始化與 UI 渲染 ---
+        function initLayers() {
+            wrapper.style.width = CANVAS_WIDTH + 'px'; wrapper.style.height = CANVAS_HEIGHT + 'px';
+            overlay.width = CANVAS_WIDTH; overlay.height = CANVAS_HEIGHT;
+            wrapper.querySelectorAll('.layer').forEach(el => el.remove()); 
+            canvases = []; contexts = []; layerMetaData = []; historyStack = []; historyIndex = -1;
+
+            for (let i = 0; i < MAX_LAYERS; i++) {
+                const canvas = document.createElement('canvas'); canvas.id = `layer-${i}`; canvas.className = 'layer'; canvas.width = CANVAS_WIDTH; canvas.height = CANVAS_HEIGHT; canvas.style.zIndex = i;
+                wrapper.appendChild(canvas); canvases.push(canvas); contexts.push(canvas.getContext('2d', { willReadFrequently: true }));
+                layerMetaData.push({ visible: true, opacity: 1.0, name: `圖層 ${i + 1}`, alphaLocked: false, blendMode: 'normal' });
+                if (i === 0) { contexts[0].fillStyle = "#ffffff"; contexts[0].fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT); }
+            }
+            currentLayerIndex = 0; selectedLayers = new Set([0]); refreshLayerPanelUI(); saveState(); viewScale = 1; viewOffsetX = 0; viewOffsetY = 0; applyViewTransform();
+        }
+
+        function reorderLayers(fromIdx, toIdx) {
+            if (fromIdx === toIdx) return;
+            if (floatingLayers.length > 0) stampFloatingSelection(); clearLasso(); saveState();
+            const c = canvases.splice(fromIdx, 1)[0]; const ctx = contexts.splice(fromIdx, 1)[0]; const meta = layerMetaData.splice(fromIdx, 1)[0];
+            canvases.splice(toIdx, 0, c); contexts.splice(toIdx, 0, ctx); layerMetaData.splice(toIdx, 0, meta);
+            canvases.forEach((canvas, idx) => { canvas.style.zIndex = idx; });
+            
+            // 修復多選狀態在拖曳後的對應問題
+            selectedLayers.clear(); selectedLayers.add(toIdx); currentLayerIndex = toIdx;
+            refreshLayerPanelUI();
+        }
+
+        function renameLayer(index) {
+            const newName = prompt("請輸入新的圖層名稱：", layerMetaData[index].name);
+            if (newName && newName.trim() !== "") { layerMetaData[index].name = newName.trim(); refreshLayerPanelUI(); }
+        }
+
+        function refreshLayerPanelUI() {
+            layersList.innerHTML = '';
+            for (let i = 0; i < MAX_LAYERS; i++) {
+                const meta = layerMetaData[i]; const item = document.createElement('div'); 
+                item.className = `layer-item ${i === currentLayerIndex ? 'active' : ''} ${selectedLayers.has(i) ? 'multi-selected' : ''}`; 
+                item.draggable = true;
+                
+                item.addEventListener('dragstart', (e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', i); setTimeout(() => item.classList.add('dragging'), 0); });
+                item.addEventListener('dragover', (e) => { e.preventDefault(); item.classList.add('drag-over'); });
+                item.addEventListener('dragleave', () => { item.classList.remove('drag-over'); });
+                item.addEventListener('drop', (e) => { e.preventDefault(); item.classList.remove('drag-over'); const fromIndex = parseInt(e.dataTransfer.getData('text/plain')); if (!isNaN(fromIndex)) reorderLayers(fromIndex, i); });
+                item.addEventListener('dragend', () => item.classList.remove('dragging'));
+
+                // Ctrl/Shift 點擊多圖層選取
+                item.addEventListener('click', (e) => { 
+                    if(e.target.tagName !== 'INPUT' && e.target.tagName !== 'BUTTON' && e.target.tagName !== 'SELECT') { 
+                        if(floatingLayers.length > 0) stampFloatingSelection(); clearLasso();
+                        if (e.ctrlKey || e.metaKey || e.shiftKey) {
+                            selectedLayers.add(i); currentLayerIndex = i; // 主繪圖層依然是最後點擊的
+                        } else {
+                            selectedLayers.clear(); selectedLayers.add(i); currentLayerIndex = i;
+                        }
+                        refreshLayerPanelUI(); 
+                    } 
+                });
+
+                item.innerHTML = `
+                    <div class="layer-main-info">
+                        <span class="layer-name" title="${meta.name}">☰ ${meta.name}</span>
+                        <div class="layer-controls">
+                            <button class="layer-btn rename-btn" title="改名">✏️</button>
+                            <button class="layer-btn alpha-btn" title="鎖定透明度" style="color: ${meta.alphaLocked ? 'var(--lock-color)' : '#ccc'}">${meta.alphaLocked ? '🔒' : '🔓'}</button>
+                            <button class="layer-btn visibility-btn" title="隱藏">${meta.visible ? '👁️' : '🕶️'}</button>
+                            <button class="layer-btn clear-btn" title="清空">🗑️</button>
+                        </div>
+                    </div>
+                    <div class="layer-prop-box">
+                        <select class="blend-select">
+                            <option value="normal" ${meta.blendMode==='normal'?'selected':''}>正常</option>
+                            <option value="multiply" ${meta.blendMode==='multiply'?'selected':''}>色彩增值</option>
+                            <option value="screen" ${meta.blendMode==='screen'?'selected':''}>濾色</option>
+                            <option value="overlay" ${meta.blendMode==='overlay'?'selected':''}>覆蓋</option>
+                        </select>
+                        <input type="range" class="opacity-slider" min="0" max="100" value="${meta.opacity * 100}">
+                    </div>`;
+                
+                // 混色模式事件
+                item.querySelector('.blend-select').addEventListener('change', (e) => {
+                    meta.blendMode = e.target.value;
+                    canvases[i].style.mixBlendMode = meta.blendMode;
+                });
+
+                item.querySelector('.rename-btn').addEventListener('click', (e) => { e.stopPropagation(); renameLayer(i); });
+                item.querySelector('.alpha-btn').addEventListener('click', (e) => { e.stopPropagation(); meta.alphaLocked = !meta.alphaLocked; refreshLayerPanelUI(); });
+                item.querySelector('.visibility-btn').addEventListener('click', (e) => { e.stopPropagation(); meta.visible = !meta.visible; canvases[i].style.display = meta.visible ? 'block' : 'none'; refreshLayerPanelUI(); });
+                item.querySelector('.clear-btn').addEventListener('click', (e) => { e.stopPropagation(); if(confirm(`清空 ${meta.name}？`)) { contexts[i].clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT); if(i===0){ contexts[0].fillStyle="#ffffff"; contexts[0].fillRect(0,0,CANVAS_WIDTH,CANVAS_HEIGHT); } saveState(); } });
+                item.querySelector('.opacity-slider').addEventListener('input', (e) => { meta.opacity = e.target.value / 100; canvases[i].style.opacity = meta.opacity; });
+                layersList.appendChild(item);
+            }
+        }
+        
+        // --- 核心邏輯：判斷座標是否在套索內 ---
+        function isPointInLasso(x, y) {
+            if(!isLassoCompleted) return false;
+            const path = new Path2D();
+            path.moveTo(lassoPoints[0].x + floatingOffset.x, lassoPoints[0].y + floatingOffset.y);
+            for(let i=1;i<lassoPoints.length;i++) path.lineTo(lassoPoints[i].x + floatingOffset.x, lassoPoints[i].y + floatingOffset.y);
+            path.closePath();
+            let inside = overlayCtx.isPointInPath(path, x, y);
+            return isInverted ? !inside : inside;
+        }
+
+        function getCompositeOperation() {
+            if (currentTool === 'eraser' && currentLayerIndex !== 0) return 'destination-out';
+            if (layerMetaData[currentLayerIndex].alphaLocked) return 'source-atop';
+            return 'source-over';
+        }
+
+        // --- 繪圖引擎、防抖、畫布平移與滑鼠事件 ---
+        overlay.addEventListener('pointerdown', (e) => {
+            // 處理平移工具 (Pan)
+            if (currentTool === 'pan') {
+                isPanningView = true;
+                startPanMouseX = e.clientX; startPanMouseY = e.clientY;
+                return;
+            }
+
+            const pos = getMousePos(e); 
+            if (currentTool === 'eyedropper' || isAltDown) { pickColor(pos.x, pos.y); return; }
+
+            if (!layerMetaData[currentLayerIndex].visible && currentTool !== 'lasso') return alert("當前圖層已隱藏！");
+            
+            isDrawing = true; hasModified = false; 
+            currentPressure = e.pressure !== undefined && e.pressure !== 0 ? e.pressure : 0.5;
+            smoothX = pos.x; smoothY = pos.y;
+            let targetPos = {x: smoothX, y: smoothY};
+
+            if (currentTool === 'lasso') {
+                if (isLassoCompleted) {
+                    if (isPointInLasso(pos.x, pos.y)) {
+                        isDraggingSelection = true; if (floatingLayers.length === 0) extractSelectionToFloating();
+                        dragStartX = pos.x; dragStartY = pos.y; return;
+                    } else { stampFloatingSelection(); clearLasso(); }
+                }
+                isLassoSelecting = true; lassoPoints = [pos]; overlayCtx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT); 
+            } 
+            else { 
+                if (currentTool === 'brush' || currentTool === 'eraser') {
+                    preStrokeData = contexts[currentLayerIndex].getImageData(0,0,CANVAS_WIDTH,CANVAS_HEIGHT);
+                    strokeStartPos = {x: targetPos.x, y: targetPos.y};
+                    isQuickShaped = false;
+                }
+                if (brushType === 'airbrush') airbrushInterval = setInterval(() => drawAirbrush(smoothX, smoothY), 25); 
+                drawStroke(targetPos); 
+            }
+        });
+
+        overlay.addEventListener('pointermove', (e) => {
+            // 處理平移
+            if (isPanningView) {
+                viewOffsetX += (e.clientX - startPanMouseX) / viewScale;
+                viewOffsetY += (e.clientY - startPanMouseY) / viewScale;
+                startPanMouseX = e.clientX; startPanMouseY = e.clientY;
+                applyViewTransform(true); // 使用無過渡動畫即時更新
+                return;
+            }
+
+            if ((currentTool === 'eyedropper' || isAltDown)) { if (e.buttons === 1) pickColor(getMousePos(e).x, getMousePos(e).y); return; }
+            const pos = getMousePos(e); currentPressure = e.pressure !== undefined && e.pressure !== 0 ? e.pressure : 0.5;
+            
+            if (isDraggingSelection) {
+                floatingOffset.x += (pos.x - dragStartX); floatingOffset.y += (pos.y - dragStartY);
+                dragStartX = pos.x; dragStartY = pos.y; return;
+            }
+            if (!isDrawing && currentTool === 'lasso' && isLassoCompleted) { updateCursor(isPointInLasso(pos.x, pos.y) ? 'move' : 'crosshair'); }
+            if (!isDrawing) return; 
+            
+            let targetPos = pos;
+            if (currentTool === 'brush' || currentTool === 'eraser') {
+                const smoothFactor = document.getElementById('smooth-factor').value / 100;
+                const k = 1.0 - (smoothFactor * 0.9); 
+                smoothX += (pos.x - smoothX) * k; smoothY += (pos.y - smoothY) * k;
+                targetPos = {x: smoothX, y: smoothY};
+
+                if (isQuickShaped) {
+                    contexts[currentLayerIndex].putImageData(preStrokeData, 0, 0); 
+                    renderStroke(strokeStartPos.x, strokeStartPos.y, targetPos.x, targetPos.y, currentPressure, false); 
+                    if (isSymmetry) renderStroke(CANVAS_WIDTH - strokeStartPos.x, strokeStartPos.y, CANVAS_WIDTH - targetPos.x, targetPos.y, currentPressure, true);
+                    hasModified = true; return; 
+                } else {
+                    clearTimeout(quickShapeTimer);
+                    quickShapeTimer = setTimeout(() => {
+                        isQuickShaped = true; contexts[currentLayerIndex].putImageData(preStrokeData, 0, 0);
+                        renderStroke(strokeStartPos.x, strokeStartPos.y, targetPos.x, targetPos.y, currentPressure, false);
+                        if (isSymmetry) renderStroke(CANVAS_WIDTH - strokeStartPos.x, strokeStartPos.y, CANVAS_WIDTH - targetPos.x, targetPos.y, currentPressure, true);
+                        hasModified = true;
+                    }, 800);
+                }
+            }
+
+            if (currentTool === 'lasso' && isLassoSelecting) {
+                lassoPoints.push(targetPos); overlayCtx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+                overlayCtx.beginPath(); overlayCtx.strokeStyle="#007acc"; overlayCtx.moveTo(lassoPoints[0].x, lassoPoints[0].y);
+                for(let i=1;i<lassoPoints.length;i++) overlayCtx.lineTo(lassoPoints[i].x, lassoPoints[i].y); overlayCtx.stroke();
+            } else if (currentTool !== 'lasso') { 
+                drawStroke(targetPos); hasModified = true; 
+            }
+        });
+
+        window.addEventListener('pointerup', () => {
+            if (isPanningView) { isPanningView = false; applyViewTransform(false); return; }
+            clearTimeout(quickShapeTimer);
+            lastX_normal = 0; lastY_normal = 0;
+            if (isDraggingSelection) { isDraggingSelection = false; isDrawing = false; return; }
+            if (!isDrawing) return; isDrawing = false;
+            if (airbrushInterval) { clearInterval(airbrushInterval); airbrushInterval = null; }
+            if (currentTool !== 'lasso' && hasModified) { saveState(); hasModified = false; }
+            if (currentTool === 'lasso' && isLassoSelecting) { 
+                isLassoSelecting = false; 
+                if (lassoPoints.length > 3) { isLassoCompleted = true; document.getElementById('lasso-actions-panel').style.display = 'flex'; animateMarchingAnts(); } 
+                else clearLasso(); 
+            }
+        });
+
+        function renderStroke(sX, sY, eX, eY, pressure, isMirror) {
+            const ctx = contexts[currentLayerIndex]; 
+            ctx.globalCompositeOperation = getCompositeOperation();
+            ctx.strokeStyle = (currentTool === 'eraser' && currentLayerIndex === 0) ? '#ffffff' : brushColor;
+            const actualSize = Math.max(1, brushSize * (pressure * 1.5 + 0.2));
+
+            if(currentTool === 'eraser' || brushType === 'standard') {
+                ctx.beginPath();
+                ctx.lineWidth = actualSize; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.shadowBlur = 0;
+                ctx.moveTo(sX, sY); ctx.lineTo(eX, eY); ctx.stroke();
+            } else if (brushType === 'airbrush') {
+                drawAirbrush(eX, eY, actualSize, isMirror);
+            } else if (brushType === 'watercolor') {
+                const dist = Math.hypot(eX - sX, eY - sY); const spacing = Math.max(1, actualSize * 0.05); 
+                const steps = Math.max(1, Math.floor(dist / spacing));
+                const r = parseInt(brushColor.slice(1,3),16); const g = parseInt(brushColor.slice(3,5),16); const b = parseInt(brushColor.slice(5,7),16);
+                ctx.shadowBlur = 0;
+                for (let i = 0; i <= steps; i++) {
+                    const t = steps === 0 ? 1 : i / steps;
+                    const cx = sX + (eX - sX) * t; const cy = sY + (eY - sY) * t;
+                    const radius = actualSize / 2; if(radius <= 0) continue;
+                    const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+                    const baseAlpha = 0.03 + (pressure * 0.06); 
+                    grad.addColorStop(0, `rgba(${r},${g},${b}, ${baseAlpha})`);
+                    grad.addColorStop(0.5, `rgba(${r},${g},${b}, ${baseAlpha * 0.5})`);
+                    grad.addColorStop(1, `rgba(${r},${g},${b}, 0)`);
+                    ctx.fillStyle = grad; ctx.beginPath(); ctx.arc(cx, cy, radius, 0, Math.PI*2); ctx.fill();
+                }
+            } else if (brushType === 'charcoal') {
+                const dist = Math.hypot(eX - sX, eY - sY); const steps = Math.max(1, Math.floor(dist/2)); ctx.fillStyle = brushColor;
+                for(let i=0; i<steps; i++) {
+                    const cx = sX + (eX - sX)*(i/steps); const cy = sY + (eY - sY)*(i/steps);
+                    for(let j=0; j<5; j++) {
+                        const ang = Math.random()*Math.PI*2; const rad = Math.random()*(actualSize*0.4);
+                        ctx.globalAlpha = Math.random()*0.6 * pressure;
+                        ctx.beginPath(); ctx.arc(cx+Math.cos(ang)*rad, cy+Math.sin(ang)*rad, Math.random()*1.5, 0, Math.PI*2); ctx.fill();
+                    }
+                } ctx.globalAlpha = 1.0;
+            }
+        }
+
+        let lastX_normal = 0; let lastY_normal = 0;
+        function drawStroke(targetPos) {
+            if(!isDrawing) return;
+            renderStroke(lastX_normal || targetPos.x, lastY_normal || targetPos.y, targetPos.x, targetPos.y, currentPressure, false);
+            if (isSymmetry) renderStroke(CANVAS_WIDTH - (lastX_normal || targetPos.x), lastY_normal || targetPos.y, CANVAS_WIDTH - targetPos.x, targetPos.y, currentPressure, true);
+            if(brushType !== 'airbrush') { lastX_normal = targetPos.x; lastY_normal = targetPos.y; }
+        }
+
+        function drawAirbrush(cx, cy, fixedSize, isMirror) {
+            const ctx = contexts[currentLayerIndex]; ctx.fillStyle = brushColor; ctx.shadowBlur = 0; ctx.globalCompositeOperation = getCompositeOperation();
+            const actualSize = fixedSize || Math.max(1, brushSize * (currentPressure * 1.5 + 0.2));
+            for (let i = 0; i < actualSize * 1.5; i++) {
+                const ang = Math.random() * Math.PI * 2; const rad = (Math.random() * Math.random()) * actualSize;
+                ctx.beginPath(); ctx.arc(cx + Math.cos(ang)*rad, cy + Math.sin(ang)*rad, Math.random()*1.2, 0, Math.PI*2); ctx.fill();
+            }
+            if (isSymmetry && !isMirror && !fixedSize) {
+                const mx = CANVAS_WIDTH - cx;
+                for (let i = 0; i < actualSize * 1.5; i++) {
+                    const ang = Math.random() * Math.PI * 2; const rad = (Math.random() * Math.random()) * actualSize;
+                    ctx.beginPath(); ctx.arc(mx + Math.cos(ang)*rad, cy + Math.sin(ang)*rad, Math.random()*1.2, 0, Math.PI*2); ctx.fill();
+                }
+            }
+        }
+
+        // --- 多圖層套索演算法 (支援陣列浮動圖層) ---
+        function animateMarchingAnts() {
+            if(!isLassoCompleted) return; overlayCtx.clearRect(0,0,CANVAS_WIDTH,CANVAS_HEIGHT); 
+            
+            // 渲染所有浮動的多圖層預覽
+            if (floatingLayers.length > 0) {
+                floatingLayers.forEach(fl => {
+                    overlayCtx.globalAlpha = layerMetaData[fl.index].opacity;
+                    overlayCtx.drawImage(fl.canvas, floatingOffset.x, floatingOffset.y);
+                });
+                overlayCtx.globalAlpha = 1.0;
+            }
+
+            overlayCtx.save(); overlayCtx.beginPath();
+            if (isInverted) overlayCtx.rect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT); 
+            overlayCtx.moveTo(lassoPoints[0].x + floatingOffset.x, lassoPoints[0].y + floatingOffset.y); 
+            for(let i=1;i<lassoPoints.length;i++) overlayCtx.lineTo(lassoPoints[i].x + floatingOffset.x, lassoPoints[i].y + floatingOffset.y);
+            overlayCtx.closePath();
+            overlayCtx.strokeStyle = "#000"; overlayCtx.lineWidth = 1.5; overlayCtx.setLineDash([4,4]); overlayCtx.lineDashOffset = dashOffset; overlayCtx.stroke();
+            overlayCtx.strokeStyle = "#fff"; overlayCtx.setLineDash([4,4]); overlayCtx.lineDashOffset = dashOffset+4; overlayCtx.stroke();
+            overlayCtx.restore(); dashOffset = (dashOffset+0.4)%8; animationFrameId = requestAnimationFrame(animateMarchingAnts);
+        }
+
+        // 從多個圖層同時剪下像素進入浮動狀態
+        function extractSelectionToFloating() {
+            floatingLayers = [];
+            const path = new Path2D();
+            path.moveTo(lassoPoints[0].x, lassoPoints[0].y);
+            for(let i=1;i<lassoPoints.length;i++) path.lineTo(lassoPoints[i].x, lassoPoints[i].y);
+            path.closePath();
+
+            selectedLayers.forEach(idx => {
+                const fCanvas = document.createElement('canvas'); fCanvas.width = CANVAS_WIDTH; fCanvas.height = CANVAS_HEIGHT;
+                const fCtx = fCanvas.getContext('2d');
+                fCtx.fillStyle = '#fff';
+                if (isInverted) { fCtx.fillRect(0,0,CANVAS_WIDTH,CANVAS_HEIGHT); fCtx.globalCompositeOperation = 'destination-out'; }
+                fCtx.fill(path);
+                fCtx.globalCompositeOperation = 'source-in'; fCtx.drawImage(canvases[idx], 0, 0);
+                
+                floatingLayers.push({ index: idx, canvas: fCanvas });
+
+                const ctx = contexts[idx]; ctx.save();
+                if (isInverted) {
+                    const mC = document.createElement('canvas'); mC.width=CANVAS_WIDTH; mC.height=CANVAS_HEIGHT; const mCtx = mC.getContext('2d');
+                    mCtx.fillStyle='#fff'; mCtx.fillRect(0,0,CANVAS_WIDTH,CANVAS_HEIGHT); mCtx.globalCompositeOperation='destination-out';
+                    mCtx.fill(path);
+                    ctx.globalCompositeOperation = idx===0 ? 'source-over' : 'destination-out'; ctx.drawImage(mC, 0, 0);
+                } else {
+                    if(idx===0) { ctx.fillStyle='#fff'; ctx.fill(path); } else { ctx.globalCompositeOperation='destination-out'; ctx.fill(path); }
+                } ctx.restore();
+            });
+            floatingOffset = {x:0, y:0};
+        }
+
+        function stampFloatingSelection() {
+            if (floatingLayers.length === 0) return;
+            floatingLayers.forEach(fl => {
+                const ctx = contexts[fl.index]; 
+                ctx.globalCompositeOperation = layerMetaData[fl.index].alphaLocked ? 'source-atop' : 'source-over';
+                ctx.drawImage(fl.canvas, floatingOffset.x, floatingOffset.y);
+            });
+            floatingLayers = []; floatingOffset = {x:0, y:0}; saveState();
+        }
+
+        function clearLasso() {
+            cancelAnimationFrame(animationFrameId); overlayCtx.clearRect(0,0,CANVAS_WIDTH,CANVAS_HEIGHT);
+            document.getElementById('lasso-actions-panel').style.display='none'; 
+            lassoPoints=[]; isLassoCompleted=false; isDraggingSelection=false; isInverted=false; floatingLayers=[];
+            document.getElementById('btn-lasso-invert').style.backgroundColor = "#444"; updateCursor();
+        }
+
+        document.getElementById('btn-lasso-stamp').addEventListener('click', () => { stampFloatingSelection(); clearLasso(); });
+        document.getElementById('btn-lasso-invert').addEventListener('click', () => {
+            if (floatingLayers.length > 0) return alert("已剪下移動中的像素無法反向，請先固定。");
+            isInverted = !isInverted; document.getElementById('btn-lasso-invert').style.backgroundColor = isInverted ? "var(--accent-color)" : "#444";
+        });
+        
+        // 多圖層複製/貼上 (打包成單一結構存入剪貼簿)
+        document.getElementById('btn-lasso-copy').addEventListener('click', () => {
+            if (floatingLayers.length === 0) { extractSelectionToFloating(); stampFloatingSelection(); }
+            selectionClipboard = floatingLayers.map(fl => {
+                const c = document.createElement('canvas'); c.width = CANVAS_WIDTH; c.height = CANVAS_HEIGHT;
+                c.getContext('2d').drawImage(fl.canvas, 0, 0);
+                return { offset: fl.index - currentLayerIndex, canvas: c }; // 記憶與當前圖層的相對差距
+            });
+            clipboardBounds = lassoPoints.map(p => ({x: p.x, y: p.y})); alert(`已複製 ${selectionClipboard.length} 個圖層的選區！`);
+        });
+        
+        document.getElementById('btn-lasso-cut').addEventListener('click', () => {
+            if (floatingLayers.length === 0) extractSelectionToFloating();
+            selectionClipboard = floatingLayers.map(fl => {
+                const c = document.createElement('canvas'); c.width = CANVAS_WIDTH; c.height = CANVAS_HEIGHT;
+                c.getContext('2d').drawImage(fl.canvas, 0, 0);
+                return { offset: fl.index - currentLayerIndex, canvas: c };
+            });
+            clipboardBounds = lassoPoints.map(p => ({x: p.x, y: p.y})); floatingLayers = []; clearLasso(); saveState();
+        });
+        
+        document.getElementById('btn-lasso-paste').addEventListener('click', () => {
+            if(!selectionClipboard) return alert("剪貼簿無資料！"); 
+            if(floatingLayers.length > 0) stampFloatingSelection(); clearLasso();
+            
+            // 將剪貼簿資料貼回目前選擇的圖層相對位置
+            floatingLayers = selectionClipboard.map(clip => {
+                let targetIdx = currentLayerIndex + clip.offset;
+                if(targetIdx < 0) targetIdx = 0; if(targetIdx >= MAX_LAYERS) targetIdx = MAX_LAYERS - 1;
+                const c = document.createElement('canvas'); c.width = CANVAS_WIDTH; c.height = CANVAS_HEIGHT;
+                c.getContext('2d').drawImage(clip.canvas, 0, 0);
+                return { index: targetIdx, canvas: c };
+            });
+
+            floatingOffset = {x: 20, y: 20}; 
+            if(clipboardBounds) {
+                lassoPoints = clipboardBounds.map(p => ({x: p.x, y: p.y}));
+                isLassoCompleted = true; isInverted = false; document.getElementById('lasso-actions-panel').style.display='flex';
+                cancelAnimationFrame(animationFrameId); animateMarchingAnts();
+            } else { stampFloatingSelection(); }
+        });
+        document.getElementById('btn-lasso-cancel').addEventListener('click', () => { if(floatingLayers.length > 0) stampFloatingSelection(); clearLasso(); });
+
+        document.getElementById('btn-apply-filter').addEventListener('click', () => {
+            if(floatingLayers.length > 0) stampFloatingSelection(); clearLasso();
+            const ctx = contexts[currentLayerIndex]; const tempCanvas = document.createElement('canvas'); tempCanvas.width = CANVAS_WIDTH; tempCanvas.height = CANVAS_HEIGHT;
+            const tempCtx = tempCanvas.getContext('2d'); tempCtx.drawImage(canvases[currentLayerIndex], 0, 0);
+            ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT); if(currentLayerIndex === 0) { ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT); }
+            ctx.filter = `blur(${document.getElementById('filter-blur').value}px) brightness(${document.getElementById('filter-brightness').value}%) contrast(${document.getElementById('filter-contrast').value}%) grayscale(${document.getElementById('filter-grayscale').value}%)`;
+            ctx.drawImage(tempCanvas, 0, 0); ctx.filter = 'none'; saveState();
+            document.getElementById('filter-blur').value=0; document.getElementById('filter-brightness').value=100; document.getElementById('filter-contrast').value=100; document.getElementById('filter-grayscale').value=0;
+        });
+
+        // --- UI 控制與 IO ---
+        document.getElementById('brush-type').addEventListener('change', e => { brushType = e.target.value; updateCursor(); });
+        document.getElementById('color-picker').addEventListener('input', e => { brushColor = e.target.value; updateCursor(); });
+        document.getElementById('brush-size').addEventListener('input', e => { brushSize = parseInt(e.target.value); updateCursor(); });
+        const tools = ['brush', 'eraser', 'eyedropper', 'lasso', 'pan'];
+        tools.forEach(tool => {
+            const btn = document.getElementById(`btn-${tool}`);
+            if (btn) btn.addEventListener('click', e => {
+                if(floatingLayers.length > 0) stampFloatingSelection(); clearLasso();
+                currentTool = tool; tools.forEach(t => { const el=document.getElementById(`btn-${t}`); if(el) el.classList.remove('active');}); e.target.classList.add('active'); updateCursor();
+            });
+        });
+
+        document.getElementById('btn-download-img').addEventListener('click', () => {
+            if(floatingLayers.length > 0) stampFloatingSelection(); clearLasso();
+            const mergedCanvas = document.createElement('canvas'); mergedCanvas.width = CANVAS_WIDTH; mergedCanvas.height = CANVAS_HEIGHT; const mergedCtx = mergedCanvas.getContext('2d');
+            canvases.forEach((canvas, idx) => { 
+                if (layerMetaData[idx].visible) { 
+                    mergedCtx.globalAlpha = layerMetaData[idx].opacity; 
+                    mergedCtx.globalCompositeOperation = layerMetaData[idx].blendMode === 'normal' ? 'source-over' : layerMetaData[idx].blendMode;
+                    mergedCtx.drawImage(canvas, 0, 0); 
+                } 
+            });
+            const link = document.createElement('a'); link.download = 'my_artwork.png'; link.href = mergedCanvas.toDataURL('image/png'); link.click();
+        });
+
+        document.getElementById('btn-download-proj').addEventListener('click', () => {
+            if(floatingLayers.length > 0) stampFloatingSelection(); clearLasso();
+            const data = { version:"1.1", width:CANVAS_WIDTH, height:CANVAS_HEIGHT, meta:layerMetaData, palette:savedColors, layers:canvases.map(c=>c.toDataURL('image/png')) };
+            const a = document.createElement('a'); a.href="data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(data)); a.download="my_project.json"; a.click();
+        });
+
+        document.getElementById('btn-trigger-import').addEventListener('click', () => document.getElementById('file-import').click());
+        document.getElementById('file-import').addEventListener('change', (e) => {
+            const file = e.target.files[0]; if (!file) return; const reader = new FileReader();
+            reader.onload = function(event) {
+                try {
+                    const projectData = JSON.parse(event.target.result); 
+                    if(projectData.width && projectData.height) { document.getElementById('canvas-size').value = 'custom'; document.getElementById('custom-size-inputs').style.display='flex'; document.getElementById('custom-w').value=projectData.width; document.getElementById('custom-h').value=projectData.height; CANVAS_WIDTH=projectData.width; CANVAS_HEIGHT=projectData.height; }
+                    if (projectData.palette) { savedColors = projectData.palette; initPalette(); } 
+                    
+                    layerMetaData = projectData.meta.map((m, i) => ({ visible: m.visible, opacity: m.opacity, name: m.name || `圖層 ${i+1}`, alphaLocked: m.alphaLocked || false, blendMode: m.blendMode || 'normal' })); 
+                    
+                    wrapper.style.width = CANVAS_WIDTH + 'px'; wrapper.style.height = CANVAS_HEIGHT + 'px';
+                    overlay.width = CANVAS_WIDTH; overlay.height = CANVAS_HEIGHT;
+                    wrapper.querySelectorAll('.layer').forEach(el => el.remove()); 
+                    canvases = []; contexts = []; let loadedCount = 0;
+                    
+                    projectData.layers.forEach((base64Img, index) => {
+                        const canvas = document.createElement('canvas'); canvas.id = `layer-${index}`; canvas.className = 'layer'; canvas.width = CANVAS_WIDTH; canvas.height = CANVAS_HEIGHT; canvas.style.zIndex = index;
+                        canvas.style.mixBlendMode = layerMetaData[index].blendMode;
+                        wrapper.appendChild(canvas); canvases.push(canvas); contexts.push(canvas.getContext('2d', { willReadFrequently: true }));
+                        const img = new Image(); img.onload = function() {
+                            contexts[index].clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT); contexts[index].drawImage(img, 0, 0);
+                            canvases[index].style.display = layerMetaData[index].visible ? 'block' : 'none'; canvases[index].style.opacity = layerMetaData[index].opacity;
+                            loadedCount++; if (loadedCount === MAX_LAYERS) { currentLayerIndex = 0; selectedLayers = new Set([0]); refreshLayerPanelUI(); historyStack = []; historyIndex = -1; saveState(); viewScale=1; viewOffsetX=0; viewOffsetY=0; applyViewTransform(); alert("專案載入成功！"); }
+                        }; img.src = base64Img;
+                    });
+                } catch (err) { alert("載入失敗: " + err.message); }
+            }; reader.readAsText(file);
+        });
+
+        document.getElementById('btn-upload-proj').addEventListener('click', async () => {
+            if(floatingLayers.length > 0) stampFloatingSelection(); clearLasso();
+            const g = document.getElementById('grade').value; const c = document.getElementById('class-name').value; const sid = document.getElementById('student-id').value;
+            if(!g || !c || !sid) return alert("請先填寫右上角：年級、班別與學號！");
+            const data = { student:{g,c,sid}, time:new Date().toISOString(), width:CANVAS_WIDTH, height:CANVAS_HEIGHT, meta:layerMetaData, palette:savedColors, layers:canvases.map(cv=>cv.toDataURL('image/png')) };
+            try {
+                document.getElementById('btn-upload-proj').innerText="上載中..."; document.getElementById('btn-upload-proj').disabled = true;
+                await uploadBytes(ref(storage, `student_projects/${g}${c}_${sid}_project.json`), new Blob([JSON.stringify(data)], {type:"application/json"}));
+                alert("🎉 上載 Firebase 成功！");
+            } catch(e) { alert("上載失敗: " + e.message); } finally { document.getElementById('btn-upload-proj').innerText="☁️ 上載"; document.getElementById('btn-upload-proj').disabled = false; }
+        });
+
+        initPalette(); initLayers(); updateCursor();
+    </script>
+</body>
+</html>
